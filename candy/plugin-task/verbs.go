@@ -1315,11 +1315,41 @@ func runGitSubmodules(projDir string, in params.GitSubmodulesInput) (spec.Status
 			}
 			return strings.HasPrefix(state, "blocked-by") && strings.Contains(state, "(differs")
 		}
+		// changed_since (opencharly/opencharly#1417): a pin this change did not MOVE — its
+		// recorded gitlink equals its gitlink at the merge base — is reported, not failed.
+		unmoved := map[string]bool{}
+		if in.ChangedSince != "" {
+			base, _, exit := hostCapture(context.Background(), projDir,
+				"git merge-base HEAD "+shellQuote(in.ChangedSince))
+			base = strings.TrimSpace(base)
+			if exit != 0 || base == "" {
+				structural = append(structural, fmt.Sprintf(
+					"changed_since %q: no merge base with HEAD, so the pins this change moved cannot be told apart — fetch the ref, or drop changed_since to judge every pin",
+					in.ChangedSince))
+			} else {
+				for _, r := range rows {
+					was, _, exit := hostCapture(context.Background(), projDir,
+						fmt.Sprintf("git rev-parse --verify --quiet %s", shellQuote(base+":"+r.path)))
+					if exit == 0 && strings.TrimSpace(was) == r.recorded {
+						unmoved[r.path] = true
+					}
+				}
+			}
+		}
 		failing := 0
+		var reported []string
 		for _, r := range rows {
 			if r.state != "cur" && !unjudgeable(r.state) {
+				if unmoved[r.path] {
+					reported = append(reported, r.path)
+					continue
+				}
 				failing++
 			}
+		}
+		if len(reported) > 0 {
+			head += fmt.Sprintf("; changed_since %s: %d not-current pin(s) this change did not move are REPORTED, not failed (the pin wave's job): %s",
+				in.ChangedSince, len(reported), strings.Join(reported, ", "))
 		}
 		remedy := "remedy: `charly task ff` fast-forwards every pin to the tip its intent names"
 		if len(structural) > 0 {

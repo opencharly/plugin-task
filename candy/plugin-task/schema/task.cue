@@ -70,6 +70,13 @@ import "github.com/opencharly/spec/schema"
 	intent?: {[string]: string} @go(Intent)
 	// skip lists submodule paths the verb must not touch.
 	skip?: [...string]
+	// changed_since scopes currency's FAILURE to the pins a change MOVES
+	// (opencharly/opencharly#1417). With a ref set, a pin whose recorded gitlink equals its
+	// gitlink at the merge base of HEAD and that ref is REPORTED when it is not current,
+	// never failed: the org moving on while a change is gated is the pin wave's job, not the
+	// change's. A pin the change moved must still be current. Empty => every pin is judged.
+	// A ref with no merge base is a structural failure, never a silent full or empty scope.
+	changed_since?: string @go(ChangedSince)
 }
 
 // #FileParityInput asserts (or syncs) that paired files are byte-identical.
