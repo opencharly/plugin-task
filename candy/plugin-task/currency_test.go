@@ -535,3 +535,74 @@ func TestGitSubmodules_CurrencyReportsUnjudgeableTwin(t *testing.T) {
 		}
 	}
 }
+
+// changed_since (opencharly/opencharly#1417): the currency FAILURE is scoped to the pins a
+// change MOVES. The fixture's base records `src` behind (c1) and `d` current (c2), as the
+// org's lag would leave a branch's base; a change on top then either leaves the gitlinks
+// alone or moves one.
+func curChangedSinceBase(t *testing.T) (dir string, run func(...string) string, c1, c2 string) {
+	t.Helper()
+	tmp := t.TempDir()
+	dir, run, c1, c2, _ = curSuper(t, tmp)
+	curRecord(t, dir, "src", c1) // behind: the org moved on, the change did not touch it
+	curRecord(t, dir, "d", c2)
+	run("commit", "-qm", "base: src behind its main")
+	run("branch", "base")
+	return dir, run, c1, c2
+}
+
+// An unmoved, not-current pin is REPORTED, not failed: the change touched no gitlink.
+func TestGitSubmodules_CurrencyChangedSinceReportsAnUnmovedPin(t *testing.T) {
+	dir, run, _, _ := curChangedSinceBase(t)
+	writeFile(t, filepath.Join(dir, "doc"), "a change that moves no pin\n")
+	run("add", "doc")
+	run("commit", "-qm", "an unrelated change")
+
+	st, msg := runMaintenanceVerbIn(dir, "git-submodules", map[string]any{"mode": "currency", "changed_since": "base"})
+	if st != spec.StatusPass {
+		t.Fatalf("a behind pin the change did not move must be REPORTED, not failed, got %s: %s", st, msg)
+	}
+	for _, want := range []string{"1 of 2 pin(s) NOT current", "REPORTED, not failed", "src"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("the report must still name the lag; missing %q in:\n%s", want, msg)
+		}
+	}
+	// …and WITHOUT the scope the same tree still fails: the scope is opt-in, the full
+	// judgement is unchanged.
+	if st, msg := runMaintenanceVerbIn(dir, "git-submodules", map[string]any{"mode": "currency"}); st != spec.StatusFail {
+		t.Fatalf("without changed_since every pin is judged, so the behind pin must FAIL, got %s: %s", st, msg)
+	}
+}
+
+// A pin the change MOVED must still be current. The base records `src` CURRENT (c2); the
+// change moves it to the behind c1 — `src` carries a checkout, so its ancestry is judged.
+func TestGitSubmodules_CurrencyChangedSinceFailsAMovedBehindPin(t *testing.T) {
+	tmp := t.TempDir()
+	dir, run, c1, c2, _ := curSuper(t, tmp)
+	curRecord(t, dir, "src", c2)
+	curRecord(t, dir, "d", c2)
+	run("commit", "-qm", "base: every pin current")
+	run("branch", "base")
+	curRecord(t, dir, "src", c1)
+	run("commit", "-qm", "the change moves src, to a behind commit")
+
+	st, msg := runMaintenanceVerbIn(dir, "git-submodules", map[string]any{"mode": "currency", "changed_since": "base"})
+	if st != spec.StatusFail {
+		t.Fatalf("a pin the change moved must be current, got %s: %s", st, msg)
+	}
+	for _, want := range []string{"NOT CURRENT and FAIL", "src", "behind"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("the moved pin must fail and be named; missing %q in:\n%s", want, msg)
+		}
+	}
+}
+
+// A ref with no merge base cannot tell moved from unmoved: a STRUCTURAL failure, never a
+// silent full or empty scope.
+func TestGitSubmodules_CurrencyChangedSinceRefusesAnUnresolvableRef(t *testing.T) {
+	dir, _, _, _ := curChangedSinceBase(t)
+	st, msg := runMaintenanceVerbIn(dir, "git-submodules", map[string]any{"mode": "currency", "changed_since": "no-such-ref"})
+	if st != spec.StatusFail || !strings.Contains(msg, "STRUCTURAL") || !strings.Contains(msg, "no merge base") {
+		t.Fatalf("an unresolvable changed_since must be a structural failure, got %s: %s", st, msg)
+	}
+}
