@@ -8,6 +8,7 @@ package task
 // is tested against a case that happened rather than one that was imagined.
 
 import (
+	"github.com/opencharly/spec/proc"
 	"os"
 	"path/filepath"
 	"strings"
@@ -314,5 +315,21 @@ func TestRunPinClosure_AdoptedButStillFailingIsAnEDIT(t *testing.T) {
 	}
 	if !strings.Contains(msg, "closure: EDIT") || !strings.Contains(msg, "still fails") {
 		t.Errorf("the re-failing module must be reported as EDIT carrying the failure\n%s", msg)
+	}
+}
+
+// TestNewOverlayDir_HeldUntilDone proves the closure's overlay dir is held against the
+// stale-temp sweep while the closure runs, and that done removes it.
+func TestNewOverlayDir_HeldUntilDone(t *testing.T) {
+	dir, done, err := newOverlayDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !proc.TempIsHeld(dir) {
+		t.Fatalf("overlay dir %q must be held while the closure runs", dir)
+	}
+	done()
+	if _, serr := os.Stat(dir); !os.IsNotExist(serr) {
+		t.Fatalf("done must remove the overlay dir %q, stat = %v", dir, serr)
 	}
 }

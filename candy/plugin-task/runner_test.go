@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"github.com/opencharly/spec/proc"
 	"os"
 	"strings"
 	"testing"
@@ -43,6 +44,9 @@ func TestCaptureStdin_PipeExposesVars(t *testing.T) {
 	}
 	if b, rerr := os.ReadFile(fp); rerr != nil || string(b) != "piped-input" {
 		t.Fatalf("TASK_STDIN_FILE must hold the piped bytes, got %q (%v)", b, rerr)
+	}
+	if !proc.TempIsHeld(fp) {
+		t.Fatalf("TASK_STDIN_FILE %q must be held while the walk runs, or the stale-temp sweep can remove it under a step", fp)
 	}
 	cap.cleanup()
 	if _, serr := os.Stat(fp); !os.IsNotExist(serr) {

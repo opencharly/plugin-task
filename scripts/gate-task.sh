@@ -37,7 +37,9 @@ git clone --depth 1 --branch "$CHARLY_REF" https://github.com/opencharly/charly.
 # CI `coherence` job, which runs the same control against charly `main` over HTTP (R3).
 "$ROOT/scripts/check-coherence.sh" "$WORK/charly/charly/go.mod" "$PLUGIN_DIR/go.mod" "charly $CHARLY_REF"
 
-export GOTMPDIR="${GOTMPDIR:-$(mktemp -d)}"
+# Under $WORK, so the EXIT trap removes it with everything else the gate made.
+export GOTMPDIR="${GOTMPDIR:-$WORK/gotmp}"
+mkdir -p "$GOTMPDIR"
 export GOWORK=off
 export GOFLAGS=-mod=mod
 # WHY CHARLY_PLUGIN_ONLY=1: the binary built below lands in a temp dir, so charly
@@ -126,6 +128,12 @@ datachannel:
     plan:
       - run: the param arrives in the step's process environment, verbatim
         command: 'printf "%s" "$out" > "$TASK_DIR/datachannel.out"'
+stdinhold:
+  task:
+    description: the piped stdin capture is held while a step reads it
+    plan:
+      - run: record the capture's path and whether charly holds its lock while the step runs
+        command: 'printf "%s" "${TASK_STDIN_FILE}" > "$TASK_DIR/stdinhold.path"; if flock -n "${TASK_STDIN_FILE}" true; then echo unheld; else echo held; fi > "$TASK_DIR/stdinhold.out"'
 YML
 cd "$PROJ"
 
@@ -243,6 +251,24 @@ if [ -e "$MARKER" ]; then
 fi
 printf '%s\n' "$dc_out" | sed 's/^/   | /'
 echo "   the param arrived as data: verbatim, and unexecuted"
+
+# ---------------------------------------------------------------------------
+# The piped-stdin capture is a charly-* temp a step reads by PATH. charly's stale-temp
+# sweep reaps any charly-* entry that is neither held nor open, so the capture must be
+# HELD (flock) for the whole walk, and removed when the task ends.
+# ---------------------------------------------------------------------------
+echo "== the stdin capture is held while a step reads it, and removed afterwards =="
+rm -f "$PROJ/stdinhold.out" "$PROJ/stdinhold.path"
+sh_out="$(printf 'piped' | "$CH" task stdinhold 2>&1)" || { echo "FAIL: stdinhold must run" >&2; printf '%s\n' "$sh_out" >&2; exit 1; }
+if [ "$(cat "$PROJ/stdinhold.out")" != held ]; then
+  echo "FAIL: the stdin capture must be held while the step runs, got '$(cat "$PROJ/stdinhold.out")'" >&2; exit 1
+fi
+sh_path="$(cat "$PROJ/stdinhold.path")"
+if [ -z "$sh_path" ] || [ -e "$sh_path" ]; then
+  echo "FAIL: the stdin capture '$sh_path' must exist during the walk and be removed after it" >&2; exit 1
+fi
+printf '%s\n' "$sh_out" | sed 's/^/   | /'
+echo "   the capture $sh_path was held during the step and is gone after the task"
 
 # ---------------------------------------------------------------------------
 # 2) The generic maintenance verbs, each exercised LIVE on a real git fixture.
