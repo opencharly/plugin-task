@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/opencharly/plugin-task/candy/plugin-task/params"
+	"github.com/opencharly/spec/proc"
 	"github.com/opencharly/spec/spec"
 )
 
@@ -209,6 +210,22 @@ func newestModuleVersion(anchorDir, module string) (string, string) {
 	return version, dir
 }
 
+// newOverlayDir creates the closure's overlay dir in $TMPDIR, held for the whole closure:
+// go reads the overlay's go.work and scratch modules by PATH across every rung, so only
+// the hold keeps charly's stale-temp sweep (any charly-* entry neither held nor open) off
+// it. done removes the dir, unregisters it from the signal cleanup, then drops the hold.
+func newOverlayDir() (dir string, done func(), err error) {
+	dir, release, err := proc.MkdirTempHeld("", "charly-pin-closure-")
+	if err != nil {
+		return "", func() {}, err
+	}
+	return dir, func() {
+		_ = os.RemoveAll(dir)
+		proc.UnregisterTempCleanup(dir)
+		release()
+	}, nil
+}
+
 // runGo runs the go tool in dir, with the overlay in force when workFile is set.
 func runGo(dir, workFile string, args ...string) (string, error) {
 	cmd := exec.Command("go", args...)
@@ -291,11 +308,11 @@ func runPinClosure(projDir string, in params.PinClosureInput) (spec.Status, stri
 			"pin-closure: no anchor module at %s (tried: anchor input, then <project>/charly); set `anchor:` to the module whose go.mod names the pins — %v",
 			anchor, err)
 	}
-	workDir, err := os.MkdirTemp("", "charly-pin-closure-")
+	workDir, done, err := newOverlayDir()
 	if err != nil {
 		return spec.StatusFail, fmt.Sprintf("pin-closure: temp overlay dir: %v", err)
 	}
-	defer func() { _ = os.RemoveAll(workDir) }() // best-effort: the overlay is a temp dir
+	defer done()
 	pair := resolvedPair(anchor, in.ModulePrefix)
 	// The workspace names the anchor MODULE dir itself: naming its parent makes go
 	// reject the workspace ("module not found"), which fails the build with no "# pkg"

@@ -19,6 +19,7 @@ import (
 	"github.com/opencharly/sdk/kit"
 	"github.com/opencharly/sdk/loaderkit"
 	"github.com/opencharly/sdk/workflowkit"
+	"github.com/opencharly/spec/proc"
 	"github.com/opencharly/spec/spec"
 )
 
@@ -291,17 +292,26 @@ const maxStdinBytes = 1 << 20
 // references neither var (taskConsumesStdin): an interactive `charly task` must never
 // block on (or consume) the terminal, and a task that never looks at stdin must never
 // block on an inherited open pipe either.
+//
+// The file is created with proc.CreateTempHeld: the steps read it by PATH long after
+// this process closed its descriptor, so only the hold keeps charly's stale-temp sweep
+// (any charly-* entry neither held nor open) from removing it mid-walk.
 type stdinCapture struct {
 	file      string
+	release   func()
 	truncated bool
 }
 
-// cleanup removes the capture's temp file. runTask defers it so the file is dropped on
-// every exit path (error/early-return included); it is a no-op when none was created.
+// cleanup removes the capture's temp file, unregisters it from the signal cleanup and
+// drops its hold. runTask defers it so the file is dropped on every exit path
+// (error/early-return included); it is a no-op when none was created.
 func (c stdinCapture) cleanup() {
-	if c.file != "" {
-		_ = os.Remove(c.file)
+	if c.file == "" {
+		return
 	}
+	_ = os.Remove(c.file)
+	proc.UnregisterTempCleanup(c.file)
+	c.release()
 }
 
 // taskConsumesStdin reports whether ANY step of the plan references TASK_STDIN or
@@ -353,7 +363,7 @@ func captureStdin(env map[string]string) stdinCapture {
 	}
 	env["TASK_STDIN"] = string(data)
 	cap := stdinCapture{truncated: truncated}
-	f, ferr := os.CreateTemp("", "charly-task-stdin-*")
+	f, release, ferr := proc.CreateTempHeld("", "charly-task-stdin-*")
 	if ferr != nil {
 		// No temp file available: TASK_STDIN still carries the bytes and the FILE var is
 		// present-but-empty, so a step can still test its PRESENCE.
@@ -364,10 +374,12 @@ func captureStdin(env map[string]string) stdinCapture {
 	cerr := f.Close()
 	if werr != nil || cerr != nil {
 		_ = os.Remove(f.Name())
+		proc.UnregisterTempCleanup(f.Name())
+		release()
 		env["TASK_STDIN_FILE"] = ""
 		return cap
 	}
-	cap.file = f.Name()
+	cap.file, cap.release = f.Name(), release
 	env["TASK_STDIN_FILE"] = cap.file
 	return cap
 }
