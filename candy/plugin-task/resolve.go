@@ -10,7 +10,7 @@ import (
 //
 // These two functions (and closure.go's two) lived in `sdk/workflowkit` because the SDK's
 // pipeline lowering was their second caller: ONE implementation for the plugin-task CLI
-// and the lowering (plugin-task CHANGELOG 2026.277.0711). opencharly/spec#304 unit 1 moved
+// and the lowering (plugin-task `v2026.277.0711`). opencharly/spec#304 unit 1 moved
 // that lowering into the plugin that owns the pipeline kind, so `sdk` has no caller left —
 // and a helper typed on a KIND's body cannot stay in a kind-blind mechanism library. They
 // move home with the body they are typed on. `workflowkit.ResolveTaskDir` and
