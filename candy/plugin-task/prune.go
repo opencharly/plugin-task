@@ -105,6 +105,14 @@ func runPrune(projDir string, in params.PruneInput) (spec.Status, string) {
 
 	cwd, _ := os.Getwd()
 	worktreesRoot := filepath.Join(projDir, ".worktrees")
+	// A slug scopes the sweep to ONE session: its worktrees live under
+	// .worktrees/<slug>/, and its own branch is feat/<slug>. Everything outside
+	// that scope is another session's, so it is never even considered.
+	scopeRoot := worktreesRoot
+	if in.Slug != "" {
+		scopeRoot = filepath.Join(worktreesRoot, in.Slug)
+	}
+	freed := map[string]bool{} // branches the in-scope worktrees held
 
 	var acted []prunable
 	var plan []prunable
@@ -117,7 +125,7 @@ func runPrune(projDir string, in params.PruneInput) (spec.Status, string) {
 			continue
 		}
 		for _, w := range wts {
-			if w.Main || !pathWithin(w.Path, worktreesRoot) {
+			if w.Main || !pathWithin(w.Path, scopeRoot) {
 				continue
 			}
 			// Never remove a worktree we are standing inside.
@@ -169,6 +177,7 @@ func runPrune(projDir string, in params.PruneInput) (spec.Status, string) {
 			}
 			p := prunable{Repo: relRepo(projDir, r), Kind: "worktree", Target: w.Path, Reason: reason}
 			plan = append(plan, p)
+			freed[w.Branch] = true
 			if mode == "prune" {
 				if err := removeWorktree(r, w.Path, force); err != nil {
 					return spec.StatusFail, fmt.Sprintf("prune: remove worktree %s: %v", w.Path, err)
@@ -200,6 +209,9 @@ func runPrune(projDir string, in params.PruneInput) (spec.Status, string) {
 				continue
 			}
 			if inUse[b] {
+				continue
+			}
+			if in.Slug != "" && b != "feat/"+in.Slug && !freed[b] {
 				continue
 			}
 			tip, _ := gitCapture(r, "rev-parse", "-q", "--verify", "refs/heads/"+b)
@@ -507,8 +519,12 @@ func renderPrune(mode, base string, in params.PruneInput, plan, acted []prunable
 		}
 		return items[i].Target < items[j].Target
 	})
-	fmt.Fprintf(&b, "prune (%s, base=%s, gh=%s): %s %d worktree(s) + %d branch(es)\n",
-		mode, base, ghMode(in), verb, wt, br)
+	scope := "the whole clone"
+	if in.Slug != "" {
+		scope = "slug " + in.Slug
+	}
+	fmt.Fprintf(&b, "prune (%s, base=%s, gh=%s, scope=%s): %s %d worktree(s) + %d branch(es)\n",
+		mode, base, ghMode(in), scope, verb, wt, br)
 	for _, p := range items {
 		fmt.Fprintf(&b, "  %-6s %-28s %s — %s\n", p.Kind, p.Repo, p.Target, p.Reason)
 	}

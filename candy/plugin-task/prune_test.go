@@ -39,7 +39,9 @@ func pruneGitMay(dir string, args ...string) (string, bool) {
 }
 
 // newPruneProject builds a project repo with origin/main on branch `main`, plus
-// three branches:
+// three branches. The local `main` carries commits origin/main does not (the submodule
+// wiring below), so a branch a test adds as MERGED is cut from `origin/main`, never
+// from `main`:
 //   - feat/merged: committed onto main (ancestor of origin/main) — prunable
 //   - feat/squashed: its own commit NOT on main, but a MERGED PR head == its tip
 //     (the squash-merge case git ancestry cannot see) — prunable via gh
@@ -705,5 +707,71 @@ func TestNormalizeGitHubSlug(t *testing.T) {
 		if got := normalizeGitHubSlug(in); got != want {
 			t.Errorf("normalizeGitHubSlug(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// TestPrune_SlugScopesToOneSession proves a slug confines the sweep to that
+// session's work: its worktree under .worktrees/<slug>/ and the branch it held are
+// reaped, while every merged worktree and branch OUTSIDE the slug — another
+// session's, here aa-merged's feat/merged in the root and dd-sub's feat/sub-merged
+// in the submodule, and the orphan feat/squashed — is left exactly as it was.
+func TestPrune_SlugScopesToOneSession(t *testing.T) {
+	proj := newPruneProject(t)
+	st, msg := runMaintenanceVerbIn(proj, "prune", map[string]any{"mode": "prune", "slug": "dd-sub"})
+	if st != spec.StatusPass {
+		t.Fatalf("prune status: %s: %s", st, msg)
+	}
+	if !strings.Contains(msg, "scope=slug dd-sub") {
+		t.Fatalf("the report must name its scope:\n%s", msg)
+	}
+	if _, err := os.Stat(filepath.Join(proj, ".worktrees", "dd-sub", "sub", ".git")); err == nil {
+		t.Fatalf("the slug's own merged worktree was not removed:\n%s", msg)
+	}
+	if _, ok := pruneGitMay(filepath.Join(proj, "sub"), "rev-parse", "-q", "--verify", "refs/heads/feat/sub-merged"); ok {
+		t.Fatalf("the branch the slug's worktree held was not deleted:\n%s", msg)
+	}
+	if _, err := os.Stat(filepath.Join(proj, ".worktrees", "aa-merged", "proj", ".git")); err != nil {
+		t.Fatalf("another session's merged worktree was removed: %v\n%s", err, msg)
+	}
+	for _, b := range []string{"feat/merged", "feat/squashed"} {
+		if _, ok := pruneGitMay(proj, "rev-parse", "-q", "--verify", "refs/heads/"+b); !ok {
+			t.Fatalf("branch %s is outside the slug and was deleted:\n%s", b, msg)
+		}
+	}
+}
+
+// TestPrune_SlugReapsItsOwnOrphanBranch proves a slug's own feat/<slug> branch is
+// reaped when it is merged and no worktree holds it, while other merged orphans stay.
+func TestPrune_SlugReapsItsOwnOrphanBranch(t *testing.T) {
+	proj := newPruneProject(t)
+	pruneGit(t, proj, "branch", "feat/ee-solo", "origin/main") // merged: on the merge target
+	st, msg := runMaintenanceVerbIn(proj, "prune", map[string]any{"mode": "prune", "slug": "ee-solo"})
+	if st != spec.StatusPass {
+		t.Fatalf("prune status: %s: %s", st, msg)
+	}
+	if _, ok := pruneGitMay(proj, "rev-parse", "-q", "--verify", "refs/heads/feat/ee-solo"); ok {
+		t.Fatalf("the slug's merged feat/ee-solo was not deleted:\n%s", msg)
+	}
+	if _, ok := pruneGitMay(proj, "rev-parse", "-q", "--verify", "refs/heads/feat/squashed"); !ok {
+		t.Fatalf("feat/squashed is another slug's and was deleted:\n%s", msg)
+	}
+}
+
+// TestPrune_EmptySlugIsTheWholeClone proves an empty slug — what a task passes for an unset
+// SLUG param — sweeps exactly what an unset one does.
+func TestPrune_EmptySlugIsTheWholeClone(t *testing.T) {
+	unset := newPruneProject(t)
+	_, want := runMaintenanceVerbIn(unset, "prune", map[string]any{"mode": "report"})
+	empty := newPruneProject(t)
+	st, got := runMaintenanceVerbIn(empty, "prune", map[string]any{"mode": "report", "slug": ""})
+	if st != spec.StatusPass {
+		t.Fatalf("an empty slug must be accepted: %s: %s", st, got)
+	}
+	if !strings.Contains(got, "scope=the whole clone") {
+		t.Fatalf("an empty slug must scope to the whole clone:\n%s", got)
+	}
+	strip := func(s string) string { return strings.ReplaceAll(s, filepath.Dir(unset), filepath.Dir(empty)) }
+	if strip(want) != got {
+		t.Fatalf("an empty slug must report what an unset one does:\nunset:\n%s\nempty:\n%s", want, got)
 	}
 }

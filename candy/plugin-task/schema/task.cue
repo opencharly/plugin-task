@@ -154,6 +154,13 @@ import "github.com/opencharly/spec/schema"
 	// squash-merged branch whose remote ref still survives (git ancestry alone
 	// misses it), so it prunes strictly less — never more.
 	local_only?: bool @go(LocalOnly)
+	// slug scopes the sweep to ONE session's work: only the worktrees under
+	// `.worktrees/<slug>/`, and only the branch `feat/<slug>` plus the branches
+	// those worktrees held. A session closes out its own work with it and never
+	// touches another session's. Unset or empty, the sweep covers the whole clone —
+	// a keeper's housekeeping run (a task that passes `slug: "${SLUG}"` with no SLUG
+	// given passes the empty string).
+	slug?: string & =~"^([a-z0-9]+(-[a-z0-9]+)*)?$"
 }
 
 // --- vocabulary tables (S3) --------------------------------------------------

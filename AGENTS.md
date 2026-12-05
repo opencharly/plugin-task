@@ -85,6 +85,11 @@ when one is authored, add it here.
   over `kit.ShellExecutor{}` — there is no second execution engine.
 - The six maintenance verbs stay domain-neutral and parameterized by the repo's
   own data; never bake an org, repo, or distro name into the plugin.
+- A verb input a task fills from a param (`slug: "${SLUG}"`) receives the EMPTY
+  string when the param is unset, so an optional field that carries a pattern admits
+  the empty string and gives it the same meaning as an absent field; otherwise the
+  task's default run fails the schema at load. Prove it with a `gate-task.sh` arm:
+  the in-process unit tests decode the input without the schema check.
 
 ## Landing
 
