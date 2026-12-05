@@ -39,7 +39,9 @@ func pruneGitMay(dir string, args ...string) (string, bool) {
 }
 
 // newPruneProject builds a project repo with origin/main on branch `main`, plus
-// three branches:
+// three branches. The local `main` carries commits origin/main does not (the submodule
+// wiring below), so a branch a test adds as MERGED is cut from `origin/main`, never
+// from `main`:
 //   - feat/merged: committed onto main (ancestor of origin/main) — prunable
 //   - feat/squashed: its own commit NOT on main, but a MERGED PR head == its tip
 //     (the squash-merge case git ancestry cannot see) — prunable via gh
