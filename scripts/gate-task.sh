@@ -813,6 +813,39 @@ prune_out="$(cd "$PRUNE" && "$CH" task prune)"; echo "$prune_out" | grep -q '0 f
 [ -f "$PRUNE/.worktrees/bb-wip/.git" ] || { echo "FAIL: unmerged worktree was removed" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
+# 3b) verb:prune scoped by `slug:` — ONE session's close-out. Two sessions' merged
+# worktrees sit side by side; the scoped run reaps the named session's worktree and
+# the branch it held, and leaves the other session's merged worktree and branch alone.
+# ---------------------------------------------------------------------------
+PRUNES="$WORK/prunescoped"
+mkdir -p "$PRUNES"
+(
+  cd "$PRUNES" && git init -q -b main
+  echo base > f && git add -A && G commit -qm base
+  git branch feat/aa-mine main
+  git branch feat/cc-theirs main
+  git worktree add -q .worktrees/aa-mine feat/aa-mine
+  git worktree add -q .worktrees/cc-theirs feat/cc-theirs
+)
+cat > "$PRUNES/charly.yml" <<'YML'
+prune-mine:
+  task:
+    description: reap one session's merged work, scoped by its slug
+    dir: .
+    plan:
+      - run: prune the aa-mine session's merged worktree and branch
+        prune: {mode: prune, base: main, local_only: true, slug: aa-mine}
+        context: [runtime]
+YML
+echo "== verb:prune slug=aa-mine (reaps that session's work, keeps another session's) =="
+scoped_out="$(cd "$PRUNES" && "$CH" task prune-mine)"; echo "$scoped_out" | grep -q '0 failed' || { echo "FAIL: scoped prune did not run" >&2; echo "$scoped_out"; exit 1; }
+[ -d "$PRUNES/.worktrees/aa-mine" ] && { echo "FAIL: the slug's merged worktree survived" >&2; exit 1; }
+(cd "$PRUNES" && git rev-parse -q --verify refs/heads/feat/aa-mine >/dev/null) && { echo "FAIL: the slug's merged branch survived" >&2; exit 1; }
+[ -f "$PRUNES/.worktrees/cc-theirs/.git" ] || { echo "FAIL: another session's worktree was removed" >&2; exit 1; }
+(cd "$PRUNES" && git rev-parse -q --verify refs/heads/feat/cc-theirs >/dev/null) || { echo "FAIL: another session's branch was deleted" >&2; exit 1; }
+echo "   slug=aa-mine reaped its own worktree and branch; cc-theirs untouched"
+
+# ---------------------------------------------------------------------------
 # 4) verb:prune + an UNINITIALIZED submodule (plugin-task#16 — the charly#768 class,
 # missed in verb:prune). `git -C <path>` only CHANGES DIRECTORY: on a
 # present-but-uninitialized submodule dir git WALKS UP to the superproject, so every
