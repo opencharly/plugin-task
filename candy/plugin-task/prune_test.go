@@ -754,3 +754,22 @@ func TestPrune_SlugReapsItsOwnOrphanBranch(t *testing.T) {
 		t.Fatalf("feat/squashed is another slug's and was deleted:\n%s", msg)
 	}
 }
+
+// TestPrune_EmptySlugIsTheWholeClone proves an empty slug — what a task passes for an unset
+// SLUG param — sweeps exactly what an unset one does.
+func TestPrune_EmptySlugIsTheWholeClone(t *testing.T) {
+	unset := newPruneProject(t)
+	_, want := runMaintenanceVerbIn(unset, "prune", map[string]any{"mode": "report"})
+	empty := newPruneProject(t)
+	st, got := runMaintenanceVerbIn(empty, "prune", map[string]any{"mode": "report", "slug": ""})
+	if st != spec.StatusPass {
+		t.Fatalf("an empty slug must be accepted: %s: %s", st, got)
+	}
+	if !strings.Contains(got, "scope=the whole clone") {
+		t.Fatalf("an empty slug must scope to the whole clone:\n%s", got)
+	}
+	strip := func(s string) string { return strings.ReplaceAll(s, filepath.Dir(unset), filepath.Dir(empty)) }
+	if strip(want) != got {
+		t.Fatalf("an empty slug must report what an unset one does:\nunset:\n%s\nempty:\n%s", want, got)
+	}
+}

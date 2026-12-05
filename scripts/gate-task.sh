@@ -845,6 +845,23 @@ scoped_out="$(cd "$PRUNES" && "$CH" task prune-mine)"; echo "$scoped_out" | grep
 (cd "$PRUNES" && git rev-parse -q --verify refs/heads/feat/cc-theirs >/dev/null) || { echo "FAIL: another session's branch was deleted" >&2; exit 1; }
 echo "   slug=aa-mine reaped its own worktree and branch; cc-theirs untouched"
 
+# An EMPTY slug is what a task passes for an unset SLUG param (`slug: "${SLUG}"`); it must
+# pass the schema at load and sweep the whole clone, exactly as an unset slug does.
+cat >> "$PRUNES/charly.yml" <<'YML'
+prune-all:
+  task:
+    description: report the whole clone's prunable set, with the slug passed empty
+    dir: .
+    plan:
+      - run: report the whole clone
+        prune: {mode: report, base: main, local_only: true, slug: ""}
+        context: [runtime]
+YML
+echo "== verb:prune slug=\"\" (an empty slug is the whole clone) =="
+empty_out="$(cd "$PRUNES" && "$CH" task prune-all 2>&1)"; echo "$empty_out" | grep -q '0 failed' || { echo "FAIL: an empty slug did not pass the schema" >&2; echo "$empty_out"; exit 1; }
+echo "$empty_out" | grep -q 'scope=the whole clone' || { echo "FAIL: an empty slug did not scope to the whole clone" >&2; echo "$empty_out"; exit 1; }
+echo "   slug=\"\" passed the schema and swept the whole clone"
+
 # ---------------------------------------------------------------------------
 # 4) verb:prune + an UNINITIALIZED submodule (plugin-task#16 — the charly#768 class,
 # missed in verb:prune). `git -C <path>` only CHANGES DIRECTORY: on a
