@@ -4,8 +4,8 @@ go 1.26.8
 
 require (
 	cuelang.org/go v0.16.1
-	github.com/opencharly/sdk v0.2026341.1003
-	github.com/opencharly/spec v0.2026340.1309
+	github.com/opencharly/sdk v0.2026341.1038
+	github.com/opencharly/spec v0.2026341.918
 	golang.org/x/term v0.45.0
 )
 
