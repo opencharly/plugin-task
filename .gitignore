@@ -1,3 +1,5 @@
 bin/
 # `charly migrate` writes per-step backups as <file>.bak.<unix-ts>; never commit them.
 *.bak.*
+# Generated run state: `charly check run <bed>` writes .check/<bed>/<calver>/.
+.check/
