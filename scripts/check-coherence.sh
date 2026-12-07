@@ -19,10 +19,18 @@
 # checkout it is about to build, and the CI `coherence` job runs it against charly
 # `main`'s go.mod fetched over HTTP. Neither carries its own copy.
 #
-# Usage: scripts/check-coherence.sh <charly-go.mod> [<plugin-go.mod>] [<label>]
+# Usage: scripts/check-coherence.sh [--allow-ahead] <charly-go.mod> [<plugin-go.mod>] [<label>]
 #        scripts/check-coherence.sh --self-test
 #
-# Exit 0 when charly's pins lead (or equal) this module's requires. Exit 1 otherwise,
+# --allow-ahead is the CI caller's mode: a working tree whose pins are NEWER than charly
+# main's is the PRODUCER-FIRST order (the plugin adopts the newer sdk/spec before charly
+# does; charly follows in its own leg). The comparison then passes with a NOTICE naming
+# both versions. The local gate that actually builds (scripts/gate-task.sh) never passes
+# the flag: there, a charly ref whose pins lag the tree raises sdk/spec under the
+# `-replace` and breaks charly's other plugins, so it must still fail.
+#
+# Exit 0 when charly's pins lead (or equal) this module's requires, and — under
+# --allow-ahead — when the working tree is AHEAD of charly. Exit 1 otherwise,
 # naming the module and both versions. A module ABSENT from either file is an error,
 # never a silent pass — the control must not be vacuously green.
 set -euo pipefail
@@ -55,7 +63,7 @@ calver_ge() { # $1 >= $2 ?
 }
 
 check() {
-  local charly_gomod="$1" plugin_gomod="$2" label="${3:-charly}"
+  local charly_gomod="$1" plugin_gomod="$2" label="${3:-charly}" allow_ahead="${4:-0}"
   local fail=0 m have want
   for m in github.com/opencharly/sdk github.com/opencharly/spec; do
     have="$(mod_pin "$charly_gomod" "$m")"
@@ -66,6 +74,10 @@ check() {
       continue
     fi
     if ! calver_ge "$have" "$want"; then
+      if [ "$allow_ahead" = "1" ]; then
+        echo "NOTICE: this working tree requires $m $want, ahead of $label's $have — the producer-first order; $label adopts it in its own leg." >&2
+        continue
+      fi
       echo "FAIL: $label pins $m $have, but this working tree requires $want." >&2
       echo "      The -replace puts the working tree's requires in the graph and MVS takes the" >&2
       echo "      max, so $m would be raised past what $label's other plugins were built for." >&2
@@ -99,18 +111,28 @@ self_test() {
   if check "$d/lag.mod" "$d/req.mod" synthetic >/dev/null 2>&1; then
     echo "SELF-TEST FAIL: a lagging ref must fail" >&2; return 1
   fi
+  # AHEAD of charly — passes ONLY with --allow-ahead (the producer-first order).
+  if ! check "$d/lag.mod" "$d/req.mod" synthetic 1 >/dev/null 2>&1; then
+    echo "SELF-TEST FAIL: the ahead case must pass under --allow-ahead" >&2; return 1
+  fi
   if check "$d/missing.mod" "$d/req.mod" synthetic >/dev/null 2>&1; then
     echo "SELF-TEST FAIL: an absent pin must fail, never pass silently" >&2; return 1
   fi
-  echo "self-test OK: leading passes, lagging fails, absent pin fails"
+  echo "self-test OK: leading passes, lagging fails, ahead passes only with --allow-ahead, absent pin fails"
 }
+
+ALLOW_AHEAD=0
+if [ "${1:-}" = "--allow-ahead" ]; then
+  ALLOW_AHEAD=1
+  shift
+fi
 
 case "${1:-}" in
   --self-test) self_test ;;
   "")
-    echo "usage: $0 <charly-go.mod> [<plugin-go.mod>] [<label>]" >&2
+    echo "usage: $0 [--allow-ahead] <charly-go.mod> [<plugin-go.mod>] [<label>]" >&2
     echo "       $0 --self-test" >&2
     exit 2 ;;
   *)
-    check "$1" "${2:-$ROOT/candy/plugin-task/go.mod}" "${3:-charly}" ;;
+    check "$1" "${2:-$ROOT/candy/plugin-task/go.mod}" "${3:-charly}" "$ALLOW_AHEAD" ;;
 esac
