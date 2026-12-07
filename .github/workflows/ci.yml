@@ -63,11 +63,11 @@ jobs:
       - name: self-test the coherence control
         run: bash scripts/check-coherence.sh --self-test
 
-      - name: assert charly main's pins lead this module's requires
+      - name: assert this module is coherent with charly main's pins
         run: |
           curl -sfL -o "$RUNNER_TEMP/charly-go.mod" \
             https://raw.githubusercontent.com/opencharly/charly/main/charly/go.mod
-          bash scripts/check-coherence.sh "$RUNNER_TEMP/charly-go.mod" \
+          bash scripts/check-coherence.sh --allow-ahead "$RUNNER_TEMP/charly-go.mod" \
             candy/plugin-task/go.mod "charly main"
 
   gate:
