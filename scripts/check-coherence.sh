@@ -29,7 +29,8 @@
 # the flag: there, a charly ref whose pins lag the tree raises sdk/spec under the
 # `-replace` and breaks charly's other plugins, so it must still fail.
 #
-# Exit 0 when charly's pins lead (or equal) this module's requires. Exit 1 otherwise,
+# Exit 0 when charly's pins lead (or equal) this module's requires, and — under
+# --allow-ahead — when the working tree is AHEAD of charly. Exit 1 otherwise,
 # naming the module and both versions. A module ABSENT from either file is an error,
 # never a silent pass — the control must not be vacuously green.
 set -euo pipefail
@@ -129,7 +130,7 @@ fi
 case "${1:-}" in
   --self-test) self_test ;;
   "")
-    echo "usage: $0 <charly-go.mod> [<plugin-go.mod>] [<label>]" >&2
+    echo "usage: $0 [--allow-ahead] <charly-go.mod> [<plugin-go.mod>] [<label>]" >&2
     echo "       $0 --self-test" >&2
     exit 2 ;;
   *)
