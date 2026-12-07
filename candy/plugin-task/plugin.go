@@ -30,8 +30,6 @@ import (
 //go:embed schema/*.cue
 var schemaFS embed.FS
 
-const calver = "2026.267.1200"
-
 // entityCache holds the kind:task entity bodies the loader decoded (OpLoad),
 // keyed by entity name — the command reads them here (same process, no reparse).
 var entityCache = map[string]params.Task{}
@@ -48,7 +46,7 @@ func NewProvider() pb.ProviderServer { return &provider{} }
 // flat plugin-input path (which is concrete, not closedness-only) — the body's move and
 // this declaration are one change, never two.
 func NewMeta() pb.PluginMetaServer {
-	return sdk.NewMeta(calver, []sdk.ProvidedCapability{
+	return sdk.NewMeta([]sdk.ProvidedCapability{
 		{Class: "kind", Word: "task", Validates: true, InputDef: "#TaskValue"},
 		{Class: "verb", Word: "task", InputDef: "#TaskInput", Primary: "task"},
 		{Class: "command", Word: "task"},

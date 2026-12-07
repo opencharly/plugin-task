@@ -4,8 +4,8 @@ go 1.26.8
 
 require (
 	cuelang.org/go v0.16.1
-	github.com/opencharly/sdk v0.2026316.1848
-	github.com/opencharly/spec v0.2026316.1928
+	github.com/opencharly/sdk v0.2026341.1003
+	github.com/opencharly/spec v0.2026340.1309
 	golang.org/x/term v0.45.0
 )
 
@@ -39,6 +39,7 @@ require (
 	github.com/tidwall/match v1.1.1 // indirect
 	github.com/tidwall/pretty v1.2.1 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	golang.org/x/mod v0.41.0 // indirect
 	golang.org/x/net v0.58.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.23.0 // indirect
