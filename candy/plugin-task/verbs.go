@@ -503,8 +503,8 @@ func (g pinGraph) edgeSources(paths []string) []edgeRef {
 //	ff       — FAST-FORWARD the SELECTED pins to the tip their intent names: for
 //	           pin_map entries, set the gitlink to pinned_from's twin; for the rest,
 //	           roll to their own default-branch HEAD; never a PR branch. Empty
-//	           `paths` selects EVERY declared path — the LOCAL SYNC, and never a
-//	           pull request; a non-empty `paths` selects only those members — the
+//	           `scope` selects EVERY declared path — the LOCAL SYNC, and never a
+//	           pull request; a non-empty `scope` selects only those members — the
 //	           ADOPTION pass a repinning PR carries, so the index holds exactly the
 //	           pins that session changed.
 //	           A move that is NOT a fast-forward is REFUSED: unless the checkout's
@@ -554,7 +554,7 @@ func runGitSubmodules(projDir string, in params.GitSubmodulesInput) (spec.Status
 	// a repinning PR carries. The names are validated against the DECLARED path set, so
 	// a name that is not a submodule is a failure rather than a silent skip.
 	selected := map[string]bool{}
-	for s := range strings.SplitSeq(in.Paths, ",") {
+	for s := range strings.SplitSeq(in.Scope, ",") {
 		if s = strings.TrimSpace(s); s != "" {
 			selected[s] = true
 		}
@@ -637,7 +637,7 @@ func runGitSubmodules(projDir string, in params.GitSubmodulesInput) (spec.Status
 		//   stay disjoint and the sum is the truth.
 		rolledMoved, indexMoved, pinnedMoved := 0, 0, 0
 		// pinned_from may be an EXTERNAL checkout (`../src`) rather than one of this
-		// project's OWN submodules; only a pinned_from that IS one of `paths` is rolled
+		// project's OWN submodules; only a pinned_from that IS one of `scope` is rolled
 		// by phase 1, so only that case can be judged "did not roll". An external
 		// pinned_from is read as it stands — its gitlinks are never advanced here — so
 		// the refusal below must not fire for it.
@@ -781,7 +781,7 @@ func runGitSubmodules(projDir string, in params.GitSubmodulesInput) (spec.Status
 			// no edge is in scope: nothing to pin
 		case pinnedFromState == "not-rolled":
 			failures = append(failures, fmt.Sprintf(
-				"refused to pin %d pin_map entr(y|ies): pinned_from %q did not roll (its roll failed, or it is not in the selected paths), so its gitlinks are stale and pinning from them would violate the edge the caller declared — include it in `paths`",
+				"refused to pin %d pin_map entr(y|ies): pinned_from %q did not roll (its roll failed, or it is not in the selected paths), so its gitlinks are stale and pinning from them would violate the edge the caller declared — include it in `scope`",
 				edgeCount, in.PinnedFrom))
 		case pinnedFromState == "unmaterialized":
 			failures = append(failures, fmt.Sprintf(

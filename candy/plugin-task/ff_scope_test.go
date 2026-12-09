@@ -10,7 +10,7 @@ import (
 	"github.com/opencharly/spec/spec"
 )
 
-// The `paths` scope: an empty scope is the LOCAL SYNC (every declared pin moves); a
+// The `scope` field: an empty scope is the LOCAL SYNC (every declared pin moves); a
 // non-empty scope is the ADOPTION pass a repinning PR carries (only the named pins
 // move, and an unknown name is a FAILURE rather than a silent skip). These tests pin
 // both directions, plus the pin_map edge rule: an edge in scope needs its pinned_from
@@ -92,13 +92,13 @@ func pinBothBehind(t *testing.T, umb string) (leafA, leafB, oldA, oldB, newA, ne
 }
 
 // TestGitSubmodules_FFScopeMovesOnlySelected proves the adoption pass: with
-// paths="leafA", leafA advances and leafB is untouched (index and checkout).
+// scope="leafA", leafA advances and leafB is untouched (index and checkout).
 func TestGitSubmodules_FFScopeMovesOnlySelected(t *testing.T) {
 	umb := twoLeafUmbrella(t)
 	leafA, leafB, _, oldB, newA, _ := pinBothBehind(t, umb)
 
 	st, msg := runMaintenanceVerbIn(umb, "git-submodules", map[string]any{
-		"mode": "ff", "paths": "leafA",
+		"mode": "ff", "scope": "leafA",
 	})
 	if st != spec.StatusPass {
 		t.Fatalf("scoped ff: %s: %s", st, msg)
@@ -117,7 +117,7 @@ func TestGitSubmodules_FFScopeMovesOnlySelected(t *testing.T) {
 	}
 }
 
-// TestGitSubmodules_FFScopeEmptyMovesEveryPin is the complement: no paths is the
+// TestGitSubmodules_FFScopeEmptyMovesEveryPin is the complement: no scope is the
 // LOCAL SYNC, and every declared pin advances.
 func TestGitSubmodules_FFScopeEmptyMovesEveryPin(t *testing.T) {
 	umb := twoLeafUmbrella(t)
@@ -143,7 +143,7 @@ func TestGitSubmodules_FFScopeRefusesUnknownPath(t *testing.T) {
 	beforeA := gitlink(umb, "leafA")
 
 	st, msg := runMaintenanceVerbIn(umb, "git-submodules", map[string]any{
-		"mode": "ff", "paths": "leafA,not-a-submodule",
+		"mode": "ff", "scope": "leafA,not-a-submodule",
 	})
 	if st != spec.StatusFail {
 		t.Fatalf("an unknown path must FAIL; got %s: %s", st, msg)
@@ -220,20 +220,20 @@ func TestGitSubmodules_FFScopeEdgeRequiresSource(t *testing.T) {
 	umb, B, L2 := scopeEdgeUmbrella(t)
 	in := map[string]any{
 		"mode": "ff", "pinned_from": "src", "pin_map": map[string]any{"target": "inner"},
-		"paths": "target",
+		"scope": "target",
 	}
 
 	st, msg := runMaintenanceVerbIn(umb, "git-submodules", in)
 	if st != spec.StatusFail {
 		t.Fatalf("an edge without its source must FAIL; got %s: %s", st, msg)
 	}
-	for _, want := range []string{"src", "include it in `paths`"} {
+	for _, want := range []string{"src", "include it in `scope`"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("the refusal must name %q: %s", want, msg)
 		}
 	}
 
-	in["paths"] = "src,target"
+	in["scope"] = "src,target"
 	st, msg = runMaintenanceVerbIn(umb, "git-submodules", in)
 	if st != spec.StatusPass {
 		t.Fatalf("source+edge scope: %s: %s", st, msg)

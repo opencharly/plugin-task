@@ -353,15 +353,15 @@ pins-ff:
         context: [deploy]
 pins-ff-scope:
   task:
-    description: fast-forward ONLY the pins named in PATHS (empty => every pin, the local sync)
+    description: fast-forward ONLY the pins named in SCOPE (empty => every pin, the local sync)
     dir: .
     params:
-      PATHS:
+      SCOPE:
         description: comma-separated submodule paths to move; empty => every pin
         default: ""
     plan:
       - run: fast-forward the selected pins
-        git-submodules: {mode: ff, paths: "${PATHS}", pinned_from: ../src, pin_map: {target: target}}
+        git-submodules: {mode: ff, scope: "${SCOPE}", pinned_from: ../src, pin_map: {target: target}}
         context: [deploy]
 pins-verify-nested:
   task:
@@ -483,11 +483,11 @@ if "$CH" task pins-verify; then echo "FAIL: stale pin must fail verify" >&2; exi
 
 echo "== verb:git-submodules ff SCOPED (only the named pin moves; an unknown name is refused) =="
 src_before="$(git ls-files -s src | awk '{print $2}')"
-scope_out="$("$CH" task pins-ff-scope --param PATHS=target)"; echo "$scope_out" | grep -q '0 failed' || { echo "FAIL: scoped ff did not run" >&2; echo "$scope_out" >&2; exit 1; }
+scope_out="$("$CH" task pins-ff-scope --param SCOPE=target)"; echo "$scope_out" | grep -q '0 failed' || { echo "FAIL: scoped ff did not run" >&2; echo "$scope_out" >&2; exit 1; }
 want_edge="$(git -C "$FIX/src" ls-tree HEAD target | awk '{print $3}')"
 [ "$(git ls-files -s target | awk '{print $2}')" = "$want_edge" ] || { echo "FAIL: scoped ff did not adopt the named edge" >&2; exit 1; }
-[ "$(git ls-files -s src | awk '{print $2}')" = "$src_before" ] || { echo "FAIL: a scoped pass moved src, which was NOT in PATHS" >&2; exit 1; }
-if "$CH" task pins-ff-scope --param PATHS=not-a-submodule >/dev/null 2>&1; then
+[ "$(git ls-files -s src | awk '{print $2}')" = "$src_before" ] || { echo "FAIL: a scoped pass moved src, which was NOT in SCOPE" >&2; exit 1; }
+if "$CH" task pins-ff-scope --param SCOPE=not-a-submodule >/dev/null 2>&1; then
   echo "FAIL: a scope naming an undeclared path must FAIL" >&2; exit 1
 fi
 echo "   scoped: target moved, src untouched; an unknown name refused"
