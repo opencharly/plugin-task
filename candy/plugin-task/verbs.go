@@ -500,9 +500,13 @@ func (g pinGraph) edgeSources(paths []string) []edgeRef {
 // runGitSubmodules maintains `.gitmodules` pins.
 //
 //	status   — print PATH BRANCH PIN [DIRTY] for every submodule
-//	ff       — FAST-FORWARD every pin to the tip its intent names: for pin_map
-//	           entries, set the gitlink to pinned_from's twin; for the rest, roll
-//	           to their own default-branch HEAD; never a PR branch.
+//	ff       — FAST-FORWARD the SELECTED pins to the tip their intent names: for
+//	           pin_map entries, set the gitlink to pinned_from's twin; for the rest,
+//	           roll to their own default-branch HEAD; never a PR branch. Empty
+//	           `scope` selects EVERY declared path — the LOCAL SYNC, and never a
+//	           pull request; a non-empty `scope` selects only those members — the
+//	           ADOPTION pass a repinning PR carries, so the index holds exactly the
+//	           pins that session changed.
 //	           A move that is NOT a fast-forward is REFUSED: unless the checkout's
 //	           current HEAD is an ancestor of (or equal to) the target, the
 //	           submodule is left EXACTLY as it was — not switched, not staged, its
@@ -545,14 +549,35 @@ func runGitSubmodules(projDir string, in params.GitSubmodulesInput) (spec.Status
 	if err != nil {
 		return spec.StatusFail, err.Error()
 	}
-	skipped := map[string]bool{}
-	for _, s := range in.Skip {
-		skipped[s] = true
+	// selected SCOPES a write to the named paths. Empty => every declared path, which
+	// is the LOCAL SYNC; non-empty => only those pins move, which is the ADOPTION pass
+	// a repinning PR carries. The names are validated against the DECLARED path set, so
+	// a name that is not a submodule is a failure rather than a silent skip.
+	selected := map[string]bool{}
+	for s := range strings.SplitSeq(in.Scope, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			selected[s] = true
+		}
 	}
-	// `skipped` holds only the operator's own list - the paths this run must not
-	// touch - and both ff phases honour it. The uninitialized paths used to be
-	// pre-flighted into it as well; they are advanced IN THE INDEX now, not skipped
-	// and not fatal (opencharly/plugin-task#37).
+	scoped := len(selected) > 0
+	if scoped {
+		declared := make(map[string]bool, len(paths))
+		for _, p := range paths {
+			declared[p] = true
+		}
+		var unknown []string
+		for s := range selected {
+			if !declared[s] {
+				unknown = append(unknown, s)
+			}
+		}
+		if len(unknown) > 0 {
+			sort.Strings(unknown)
+			return spec.StatusFail, fmt.Sprintf(
+				"scope names %s, which is not a declared submodule path in .gitmodules — refusing to guess",
+				strings.Join(unknown, ", "))
+		}
+	}
 
 	switch in.Mode {
 	case "status":
@@ -612,7 +637,7 @@ func runGitSubmodules(projDir string, in params.GitSubmodulesInput) (spec.Status
 		//   stay disjoint and the sum is the truth.
 		rolledMoved, indexMoved, pinnedMoved := 0, 0, 0
 		// pinned_from may be an EXTERNAL checkout (`../src`) rather than one of this
-		// project's OWN submodules; only a pinned_from that IS one of `paths` is rolled
+		// project's OWN submodules; only a pinned_from that IS one of `scope` is rolled
 		// by phase 1, so only that case can be judged "did not roll". An external
 		// pinned_from is read as it stands — its gitlinks are never advanced here — so
 		// the refusal below must not fire for it.
@@ -659,7 +684,7 @@ func runGitSubmodules(projDir string, in params.GitSubmodulesInput) (spec.Status
 		// `git submodule update --init <path>`, which is why the order after a wave is
 		// ff -> init -> verify.
 		for _, p := range paths {
-			if skipped[p] {
+			if scoped && !selected[p] {
 				continue
 			}
 			if _, pinned := in.PinMap[p]; pinned {
@@ -733,7 +758,7 @@ func runGitSubmodules(projDir string, in params.GitSubmodulesInput) (spec.Status
 		// Phase 2: pin each pin_map entry from the (now-current) pinned_from gitlinks.
 		//
 		// A pinned_from that IS one of this project's submodules and did NOT roll (its
-		// roll failed, or it was skipped) is REFUSED as a source: its gitlinks are the
+		// roll failed, or it is not in the selected paths) is REFUSED as a source: its gitlinks are the
 		// OLD ones, and pinning a pin_map entry from them is exactly the EDGE
 		// violation the load-bearing order above exists to prevent. The refusal is
 		// REPORTED, never silent.
@@ -742,18 +767,29 @@ func runGitSubmodules(projDir string, in params.GitSubmodulesInput) (spec.Status
 		// are not stale, they are UNREADABLE — the twin an edge holds lives in the
 		// source's tree, and a source with no checkout has no tree to read it from. The
 		// remedy is named, because it is one command.
-		switch pinnedFromState {
-		case "not-rolled":
+		// An empty scope selects every edge; a scope that names no edge makes phase 2 a
+		// no-op, and pinned_from's state is then NOT consulted — a leaf-only adoption
+		// has no edge to judge.
+		edgeCount := 0
+		for upath := range in.PinMap {
+			if !scoped || selected[upath] {
+				edgeCount++
+			}
+		}
+		switch {
+		case edgeCount == 0:
+			// no edge is in scope: nothing to pin
+		case pinnedFromState == "not-rolled":
 			failures = append(failures, fmt.Sprintf(
-				"refused to pin %d pin_map entr(y|ies): pinned_from %q did not roll, so its gitlinks are stale and pinning from them would violate the edge the caller declared",
-				len(in.PinMap), in.PinnedFrom))
-		case "unmaterialized":
+				"refused to pin %d pin_map entr(y|ies): pinned_from %q did not roll (its roll failed, or it is not in the selected paths), so its gitlinks are stale and pinning from them would violate the edge the caller declared — include it in `scope`",
+				edgeCount, in.PinnedFrom))
+		case pinnedFromState == "unmaterialized":
 			failures = append(failures, fmt.Sprintf(
 				"refused to pin %d pin_map entr(y|ies): pinned_from %q has no checkout, so its twin gitlinks cannot be read — materialize it with `git submodule update --init %s`",
-				len(in.PinMap), in.PinnedFrom, in.PinnedFrom))
+				edgeCount, in.PinnedFrom, in.PinnedFrom))
 		default:
 			for upath, cpath := range in.PinMap {
-				if skipped[upath] {
+				if scoped && !selected[upath] {
 					continue
 				}
 				sha := submoduleGitlink(projDir, in.PinnedFrom, cpath)
