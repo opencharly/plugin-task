@@ -28,9 +28,9 @@ jobs:
       working-directory: candy/plugin-task
 
   go:
-    # The gate lives once in opencharly/.github (opencharly/.github#441): checkout, the
-    # module's own toolchain, gofmt, vet and test — and the fleet runner label — are owned there.
-    uses: opencharly/.github/.github/workflows/plugin-go.yml@main
+    # The gate lives once in opencharly/.github: checkout, the module's own toolchain,
+    # gofmt, vet and test — and the fleet runner label — are owned there.
+    uses: opencharly/.github/.github/workflows/plugin-go.yml@v2026.343.0241
     with:
       working-directory: candy/plugin-task
 
