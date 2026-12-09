@@ -148,7 +148,7 @@ func TestGitSubmodules_FFScopeRefusesUnknownPath(t *testing.T) {
 	if st != spec.StatusFail {
 		t.Fatalf("an unknown path must FAIL; got %s: %s", st, msg)
 	}
-	for _, want := range []string{"not-a-submodule", ".gitmodules"} {
+	for _, want := range []string{"scope names", "not-a-submodule", ".gitmodules"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("the refusal must name %q: %s", want, msg)
 		}

@@ -574,7 +574,7 @@ func runGitSubmodules(projDir string, in params.GitSubmodulesInput) (spec.Status
 		if len(unknown) > 0 {
 			sort.Strings(unknown)
 			return spec.StatusFail, fmt.Sprintf(
-				"paths names %s, which is not a declared submodule path in .gitmodules — refusing to guess",
+				"scope names %s, which is not a declared submodule path in .gitmodules — refusing to guess",
 				strings.Join(unknown, ", "))
 		}
 	}
