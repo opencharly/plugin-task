@@ -28,26 +28,11 @@ jobs:
       working-directory: candy/plugin-task
 
   go:
-    runs-on: ${{ vars.CI_RUNNER_LABEL || 'opencharly-ubuntu' }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: candy/plugin-task/go.mod
-          cache-dependency-path: candy/plugin-task/go.sum
-
-      - name: gofmt
-        working-directory: candy/plugin-task
-        run: test -z "$(gofmt -l .)"
-
-      - name: go vet
-        working-directory: candy/plugin-task
-        run: go vet ./...
-
-      - name: go test
-        working-directory: candy/plugin-task
-        run: go test ./...
+    # The gate lives once in opencharly/.github (opencharly/.github#441): checkout, the
+    # module's own toolchain, gofmt, vet and test — and the fleet runner label — are owned there.
+    uses: opencharly/.github/.github/workflows/plugin-go.yml@main
+    with:
+      working-directory: candy/plugin-task
 
   coherence:
     # Cheap control, EVERY pull request (~seconds): charly main's OWN sdk/spec pins
