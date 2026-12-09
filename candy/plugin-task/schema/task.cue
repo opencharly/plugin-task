@@ -38,11 +38,12 @@ import "github.com/opencharly/spec/schema"
 
 // #GitSubmodulesInput drives `.gitmodules` pin maintenance.
 #GitSubmodulesInput: {
-	// mode: status lists; ff FAST-FORWARDS every pin; verify asserts CONSISTENCY —
-	// that every checkout matches the gitlink the index records. currency asserts
-	// CURRENCY: that every recorded gitlink EQUALS the tip of the branch `.gitmodules`
-	// declares (a green verify is not a currency claim; it passes on a tree whose
-	// submodules are all behind their remotes, and `behind` FAILS here).
+	// mode: status lists; ff FAST-FORWARDS its selected pins; verify asserts
+	// CONSISTENCY — that every checkout matches the gitlink the index records.
+	// currency asserts CURRENCY: that every recorded gitlink EQUALS the tip of the
+	// branch `.gitmodules` declares (a green verify is not a currency claim; it
+	// passes on a tree whose submodules are all behind their remotes, and `behind`
+	// FAILS here).
 	//
 	// ff only ever ADVANCES: it refuses a move whose target does not descend from the
 	// checkout's current HEAD, leaving that submodule exactly as it was — not switched,
@@ -52,7 +53,7 @@ import "github.com/opencharly/spec/schema"
 	// entries named in pin_map (e.g. "charly"). Empty => no pinned set.
 	pinned_from?: string @go(PinnedFrom)
 	// pin_map maps a submodule PATH in this repo to its twin PATH in pinned_from.
-	// On ff, every submodule NOT in pin_map is fast-forwarded to its own
+	// On ff, every SELECTED submodule NOT in pin_map is fast-forwarded to its own
 	// default-branch HEAD.
 	pin_map?: {[string]: string} @go(PinMap)
 	// intent declares WHY each pin holds the value it does, so CURRENCY is
@@ -68,8 +69,15 @@ import "github.com/opencharly/spec/schema"
 	// intent is absent AND which carries no `branch=` in .gitmodules is "unpinned" —
 	// reported as such, never silently treated as a leaf.
 	intent?: {[string]: string} @go(Intent)
-	// skip lists submodule paths the verb must not touch.
-	skip?: [...string]
+	// paths SCOPES an ff to the named submodule paths (comma-separated, because a
+	// task param is ONE string). Empty => EVERY declared path, which is the LOCAL
+	// SYNC and never a pull request; a non-empty list is the ADOPTION pass a
+	// repinning PR carries, so only those pins move and the index holds exactly the
+	// change the session made. Every named path must be a declared `.gitmodules` path
+	// (a pin_map key is one) — an undeclared name is a FAILURE, never a silent skip.
+	// A pin_map edge named here must also name its pinned_from source, or it is
+	// refused by name: the edge's value is read from that source's tree.
+	paths?: string @go(Paths)
 	// changed_since scopes currency's FAILURE to the pins a change MOVES
 	// (opencharly/opencharly#1417). With a ref set, a pin whose recorded gitlink equals its
 	// gitlink at the merge base of HEAD and that ref is REPORTED when it is not current,

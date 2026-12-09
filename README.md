@@ -13,7 +13,7 @@ compiled into charly.
 | `kind:task` | a `task:` node in `charly.yml` | a named, reusable plan using the same `#Step`/`#Op` grammar a candy's `plan:` uses |
 | `command:task` | `charly task [list] [<name>] …` | run a task (and its `depends_on` closure) on the host |
 | `verb:task` | `task:` verb step in a plan | compose a declared task into a candy/box/task plan |
-| `verb:git-submodules` | `git-submodules:` verb step | status / ff / verify / currency over `.gitmodules` pins. `ff` FAST-FORWARDS every pin, refusing a non-fast-forward; `verify` asserts CONSISTENCY (each checkout matches the recorded gitlink); `currency` asserts CURRENCY (each pin EQUALS the ref its INTENT names — `behind` FAILS), which no other mode answers |
+| `verb:git-submodules` | `git-submodules:` verb step | status / ff / verify / currency over `.gitmodules` pins. `ff` FAST-FORWARDS its selected pins — every pin when `paths` is empty (the LOCAL SYNC), only the named ones when it is set (the ADOPTION pass a repinning PR carries) — refusing a non-fast-forward and an undeclared name; `verify` asserts CONSISTENCY (each checkout matches the recorded gitlink); `currency` asserts CURRENCY (each pin EQUALS the ref its INTENT names — `behind` FAILS), which no other mode answers |
 | `verb:file-parity` | `file-parity:` verb step | check / sync that paired files are byte-identical |
 | `verb:splice-region` | `splice-region:` verb step | splice a marked region from a fragment into a target |
 | `verb:module-pins` | `module-pins:` verb step | adopt a source go.mod's require pins across every module a glob matches, then tidy |
@@ -29,9 +29,11 @@ distro list is baked in. They are host-native: like the task engine they act on 
 repository checkout the charly process runs in.
 
 ```yaml
-# FAST-FORWARD every submodule pin to the ref its INTENT names: everything not listed
+# FAST-FORWARD submodule pins to the ref their INTENT names: everything not listed
 # in pin_map advances to its own default-branch HEAD (a LEAF), and every pin_map entry
-# is then derived from its pinned_from twin (an EDGE).
+# is then derived from its pinned_from twin (an EDGE). Empty `paths` selects EVERY pin
+# (the local sync, never a pull request); a comma-separated `paths` selects only those
+# pins — the adoption pass a repinning PR carries — and an undeclared name is refused.
 #
 # ff only ever ADVANCES. A move whose target does not descend from the checkout's
 # current HEAD is REFUSED — the path, both commits and the direction are named, and that
