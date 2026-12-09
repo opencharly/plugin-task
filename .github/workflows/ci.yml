@@ -28,7 +28,7 @@ jobs:
       working-directory: candy/plugin-task
 
   go:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LABEL || 'opencharly-ubuntu' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -56,7 +56,7 @@ jobs:
     # This is the SAME control scripts/gate-task.sh runs against the charly checkout it
     # is about to build — one implementation, two callers (R3) — so the failure mode
     # that let the gate rot unrunnable is caught at the PR, before merge.
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LABEL || 'opencharly-ubuntu' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -78,7 +78,7 @@ jobs:
     # that let this gate rot unrunnable and unnoticed (plugin-task#14). main is where
     # the full live proof runs, on the tree that ships.
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER_LABEL || 'opencharly-ubuntu' }}
     steps:
       - uses: actions/checkout@v7
 
