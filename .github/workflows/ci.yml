@@ -49,7 +49,12 @@ jobs:
 
       - name: this job keeps fork pull requests off the fleet
         run: |
-          grep -qF "head.repo.fork == true) && 'ubuntu-latest'" .github/workflows/ci.yml
+          W=.github/workflows/ci.yml
+          P="^    runs-on: .*head\.repo\.fork == true\) && 'ubuntu-latest'"
+          grep -qE "$P" "$W"
+          # The check can fail: a copy with the fork clause removed does not match.
+          sed "/^    runs-on:/s/(github.event.pull_request.head.repo.fork == true) && 'ubuntu-latest' || //" "$W" > "$RUNNER_TEMP/noguard.yml"
+          ! grep -qE "$P" "$RUNNER_TEMP/noguard.yml"
 
       - name: self-test the coherence control
         run: bash scripts/check-coherence.sh --self-test
