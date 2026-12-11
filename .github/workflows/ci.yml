@@ -53,7 +53,7 @@ jobs:
           P="^    runs-on: .*head\.repo\.fork == true\) && 'ubuntu-latest'"
           grep -qE "$P" "$W"
           # The check can fail: a copy with the fork clause removed does not match.
-          sed "s/(github.event.pull_request.head.repo.fork == true) && 'ubuntu-latest' || //" "$W" > "$RUNNER_TEMP/noguard.yml"
+          sed "/^    runs-on:/s/(github.event.pull_request.head.repo.fork == true) && 'ubuntu-latest' || //" "$W" > "$RUNNER_TEMP/noguard.yml"
           ! grep -qE "$P" "$RUNNER_TEMP/noguard.yml"
 
       - name: self-test the coherence control
