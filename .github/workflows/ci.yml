@@ -41,9 +41,15 @@ jobs:
     # This is the SAME control scripts/gate-task.sh runs against the charly checkout it
     # is about to build — one implementation, two callers (R3) — so the failure mode
     # that let the gate rot unrunnable is caught at the PR, before merge.
-    runs-on: ${{ vars.CI_RUNNER_LABEL || 'opencharly-ubuntu' }}
+    # A FORK PR runs untrusted code and never lands on the fleet: the runners are long-lived
+    # and keep state between jobs.
+    runs-on: ${{ (github.event.pull_request.head.repo.fork == true) && 'ubuntu-latest' || (vars.CI_RUNNER_LABEL || 'opencharly-ubuntu') }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: this job keeps fork pull requests off the fleet
+        run: |
+          grep -qF "head.repo.fork == true) && 'ubuntu-latest'" .github/workflows/ci.yml
 
       - name: self-test the coherence control
         run: bash scripts/check-coherence.sh --self-test
@@ -71,6 +77,9 @@ jobs:
         with:
           go-version-file: candy/plugin-task/go.mod
           cache-dependency-path: candy/plugin-task/go.sum
+          # The fleet runners keep their module cache; setup-go's own archive of a persistent
+          # runner's whole Go cache fills the disk.
+          cache: false
 
       - name: gate
         run: bash scripts/gate-task.sh
