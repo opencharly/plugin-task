@@ -955,4 +955,41 @@ prune2_out="$(cd "$PRUNE2" && "$CH" task prune-run)" || { echo "FAIL: prune must
 [ -d "$PRUNE2/gap" ] || { echo "FAIL: the uninitialized submodule dir must remain" >&2; exit 1; }
 echo "   mode=prune completed cleanly; unmerged kept, merged reaped, uninitialized dir intact"
 
+# ---------------------------------------------------------------------------
+# A `task:` hop runs the named task in the project the command already loaded:
+# a step edits the project file before the hop, and the hop still resolves its
+# task from the loaded set instead of loading the file again.
+# ---------------------------------------------------------------------------
+echo "== a task: hop keeps the project the command already loaded =="
+HOPPROJ="$WORK/hopproj"
+mkdir -p "$HOPPROJ"
+cat > "$HOPPROJ/charly.yml" <<'YML'
+mutable:
+  task:
+    description: edit the project file, then hop to a sibling task
+    plan:
+      - run: remove the sibling task from the project file
+        command: "sed -i '/^afterload:/,$d' charly.yml"
+        context: [deploy]
+      - run: hop to the sibling task after the file changed
+        task:
+          task: afterload
+        context: [deploy]
+afterload:
+  task:
+    description: the sibling task reached from the loaded project
+    plan:
+      - run: emit
+        command: "echo afterload-hop-ok"
+        context: [deploy]
+YML
+hop_out="$(cd "$HOPPROJ" && "$CH" task mutable 2>&1)" || {
+  echo "FAIL: a task: hop must run the task from the project the command already loaded" >&2
+  printf '%s\n' "$hop_out" >&2; exit 1; }
+printf '%s\n' "$hop_out" | grep -q 'afterload-hop-ok' || {
+  echo "FAIL: the hop did not run the sibling task from the loaded project" >&2
+  printf '%s\n' "$hop_out" >&2; exit 1; }
+printf '%s\n' "$hop_out" | sed 's/^/   | /'
+echo "   the hop ran against the loaded task set after the project file changed"
+
 echo "gate-task: PASS — command:task + all six maintenance verbs executed live against charly $CHARLY_REF"

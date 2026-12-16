@@ -38,16 +38,15 @@ type taskSet struct {
 
 // projectLoader is the ONE project-load seam: the call that loads the whole project
 // (imports, plugin views) and yields its kind:task entities. A package variable so a
-// test can count the loads a `task:` hop would pay (opencharly/plugin-task#92).
+// test can substitute a counting loader and prove a hop does not reload the project.
 var projectLoader = loaderkit.LoadUnifiedViaExecutor
 
 // loadedTaskSets holds the task set a load produced, keyed by the project directory,
 // for the life of this plugin process. A `task:` hop inside a running task re-enters
-// the plugin in the same process; without the cache the hop would load the whole
-// project again — measured at ~47s on a quiet host for a 2s task
-// (opencharly/plugin-task#92). A directory outside every loaded project loads on its
-// own; a subdirectory of a loaded project is a `dir:` task of that project and reuses
-// it.
+// the plugin in the same process, so it reads the task set the command already loaded
+// instead of loading the whole project again. A directory outside every loaded project
+// loads on its own; a subdirectory of a loaded project is a `dir:` task of that project
+// and reuses it.
 var (
 	loadedTaskSetsMu sync.Mutex
 	loadedTaskSets   = map[string]*taskSet{}

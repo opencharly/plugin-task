@@ -12,12 +12,11 @@ import (
 	"github.com/opencharly/spec/spec"
 )
 
-// TestLoadTaskSet_HopReusesTheLoadedProject is the opencharly/plugin-task#92 gate: a
-// `task:` hop inside a running task re-enters the plugin in the same process, and it
-// must run against the project the command already loaded instead of loading the
-// whole project again. projectLoader stands in for the real loaderkit loader and
-// counts its calls: two loads for one project directory are ONE loader call, while a
-// different directory still loads on its own.
+// TestLoadTaskSet_HopReusesTheLoadedProject proves a `task:` hop inside a running task
+// runs against the project the command already loaded instead of loading the whole
+// project again. projectLoader stands in for the real loaderkit loader and counts its
+// calls: two loads for one project directory are ONE loader call, while a different
+// directory still loads on its own.
 func TestLoadTaskSet_HopReusesTheLoadedProject(t *testing.T) {
 	origLoader := projectLoader
 	defer func() { projectLoader = origLoader }()
