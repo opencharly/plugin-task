@@ -979,14 +979,14 @@ afterload:
   task:
     description: the sibling task reached from the loaded project
     plan:
-      - run: emit
-        command: "echo afterload-hop-ok"
+      - run: mark that the sibling task ran
+        command: "touch afterload-ran"
         context: [deploy]
 YML
 hop_out="$(cd "$HOPPROJ" && "$CH" task mutable 2>&1)" || {
   echo "FAIL: a task: hop must run the task from the project the command already loaded" >&2
   printf '%s\n' "$hop_out" >&2; exit 1; }
-printf '%s\n' "$hop_out" | grep -q 'afterload-hop-ok' || {
+[ -f "$HOPPROJ/afterload-ran" ] || {
   echo "FAIL: the hop did not run the sibling task from the loaded project" >&2
   printf '%s\n' "$hop_out" >&2; exit 1; }
 printf '%s\n' "$hop_out" | sed 's/^/   | /'
