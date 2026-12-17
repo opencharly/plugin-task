@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/term"
@@ -35,24 +36,66 @@ type taskSet struct {
 	dir   string
 }
 
-// loadTaskSet loads the project's `kind:task` entities through the reverse channel
-// (the plugin-clean pattern) and returns them keyed by name, with the project dir.
-// A nil executor (out-of-process, no reverse channel) falls back to the OpLoad
-// cache; an absent/empty project yields an empty set.
+// projectLoader is the ONE project-load seam: the call that loads the whole project
+// (imports, plugin views) and yields its kind:task entities. A package variable so a
+// test can substitute a counting loader and prove a hop does not reload the project.
+var projectLoader = loaderkit.LoadUnifiedViaExecutor
+
+// loadedTaskSets holds the task set a load produced, keyed by the project directory,
+// for the life of this plugin process. A `task:` hop inside a running task re-enters
+// the plugin in the same process, so it reads the task set the command already loaded
+// instead of loading the whole project again. A directory outside every loaded project
+// loads on its own; a subdirectory of a loaded project is a `dir:` task of that project
+// and reuses it.
+var (
+	loadedTaskSetsMu sync.Mutex
+	loadedTaskSets   = map[string]*taskSet{}
+)
+
+// cachedTaskSetFor returns the task set already loaded for dir or for an ancestor
+// directory of it. A task with `dir:` changes the process cwd to a subdirectory of the
+// project; a `task:` hop from there is still a step of the loaded project, so it reuses
+// that project's task set instead of loading from the subdirectory.
+func cachedTaskSetFor(dir string) *taskSet {
+	loadedTaskSetsMu.Lock()
+	defer loadedTaskSetsMu.Unlock()
+	if ts := loadedTaskSets[dir]; ts != nil {
+		return ts
+	}
+	best := ""
+	for root := range loadedTaskSets {
+		if strings.HasPrefix(dir, root+string(os.PathSeparator)) && len(root) > len(best) {
+			best = root
+		}
+	}
+	if best == "" {
+		return nil
+	}
+	return loadedTaskSets[best]
+}
+
+// loadTaskSet returns the project's `kind:task` entities keyed by name, with the
+// project dir. A nil executor (out-of-process, no reverse channel) reads the OpLoad
+// cache; otherwise the project is loaded once per directory and the same loaded set
+// serves every later call in this process (a `task:` hop reuses it). An absent or
+// empty project yields an empty set.
 func loadTaskSet(ctx context.Context, ex *sdk.Executor) (*taskSet, error) {
-	ts := &taskSet{tasks: map[string]params.Task{}}
 	dir, err := os.Getwd()
 	if err != nil {
 		return nil, fmt.Errorf("resolve cwd: %w", err)
 	}
-	ts.dir = dir
 	if ex == nil {
+		ts := &taskSet{tasks: map[string]params.Task{}, dir: dir}
 		for name, t := range entityCache {
 			ts.tasks[name] = t
 		}
 		return ts, nil
 	}
-	uf, ok, lerr := loaderkit.LoadUnifiedViaExecutor(ctx, ex, dir)
+	if cached := cachedTaskSetFor(dir); cached != nil {
+		return cached, nil
+	}
+	ts := &taskSet{tasks: map[string]params.Task{}, dir: dir}
+	uf, ok, lerr := projectLoader(ctx, ex, dir)
 	if lerr != nil {
 		return nil, fmt.Errorf("load project: %w", lerr)
 	}
@@ -65,6 +108,9 @@ func loadTaskSet(ctx context.Context, ex *sdk.Executor) (*taskSet, error) {
 			ts.tasks[name] = t
 		}
 	}
+	loadedTaskSetsMu.Lock()
+	loadedTaskSets[dir] = ts
+	loadedTaskSetsMu.Unlock()
 	return ts, nil
 }
 
