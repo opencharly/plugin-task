@@ -133,20 +133,22 @@ returns a `pass`/`fail`/`skip` verdict the plan harness decodes. A `git-submodul
 verify` FAILS LOUDLY on a missing gitlink on either side (never a vacuous empty==empty
 pass); `module-pins check` reports every stale module.
 
-`prune` is **fail-safe by construction**: it removes a worktree/branch only when the
-merge is *proven* — the tip is an ancestor of `base` (`origin/main`), or its PR is
-MERGED and its tip is contained in the merged head (the squash-merge case git ancestry
-alone cannot see). A branch carrying commits *beyond* a merged head, or a worktree with
-modified tracked files, is never touched. If `gh` is unavailable (no auth, offline), it
-prunes strictly *less*; `local_only: true` skips GitHub entirely and prunes only
-ancestry-merged branches. `include_closed: true` additionally reaps abandoned CLOSED-PR
-worktrees. `slug: <slug>` confines the sweep to one session's work — the worktrees under
-`.worktrees/<slug>/`, the branch `feat/<slug>` and the branches those worktrees held — so a
-session closes out its own work without touching another's; unset, the sweep covers the
-whole clone. `base` defaults to `origin/main`. A submodule is swept only when it is an
-INITIALIZED checkout — an uninitialized one contributes nothing, because `git -C` on it
-would walk up and resolve to the project itself, reporting the project's own worktrees
-and branches.
+`prune` is **fail-safe by construction**: it removes a worktree/branch only when the merge
+is *proven* — the tip is an ancestor of `base` (`origin/main`), or its PR is MERGED and
+its tip is contained in the merged head (the squash-merge case git ancestry alone cannot
+see). A branch carrying commits *beyond* a merged head, or a worktree with modified
+tracked files, is never touched. A branch that ancestry does not prove is looked up on
+GitHub (one `gh api` call). If GitHub does not answer, the report names the repository and
+the reason, and the step fails: what ancestry proves is still removed, every other branch
+and worktree stays undecided, and the same sweep decides them once GitHub answers.
+`local_only: true` skips GitHub entirely and prunes only ancestry-merged branches.
+`include_closed: true` additionally reaps abandoned CLOSED-PR worktrees. `slug: <slug>`
+confines the sweep to one session's work — the worktrees under `.worktrees/<slug>/`, the
+branch `feat/<slug>` and the branches those worktrees held — so a session closes out its
+own work without touching another's; unset, the sweep covers the whole clone. `base`
+defaults to `origin/main`. A submodule is swept only when it is an INITIALIZED checkout —
+an uninitialized one contributes nothing, because `git -C` on it would walk up and resolve
+to the project itself, reporting the project's own worktrees and branches.
 
 
 ## Authoring a task

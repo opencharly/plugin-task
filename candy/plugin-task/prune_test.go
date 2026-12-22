@@ -1,6 +1,7 @@
 package task
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -137,14 +138,12 @@ func newPruneProject(t *testing.T) string {
 	pruneGit(t, filepath.Join(proj, "sub"), "worktree", "add", "-q", subWtMerged, "feat/sub-merged")
 
 	// Fixture PR state, keyed by head branch: a MERGED and a CLOSED PR.
-	old := ghPRSource
-	ghPRSource = func(string) (map[string][]prInfo, error) {
+	stubPRSource(t, func(_, branch string) ([]prInfo, error) {
 		return map[string][]prInfo{
-			"feat/squashed":  {{Number: 7, State: "MERGED", HeadRef: "feat/squashed", HeadRefOID: squashedTip}},
-			"feat/abandoned": {{Number: 8, State: "CLOSED", HeadRef: "feat/abandoned", HeadRefOID: abandonedTip}},
-		}, nil
-	}
-	t.Cleanup(func() { ghPRSource = old })
+			"feat/squashed":  {prFixture(7, true, squashedTip)},
+			"feat/abandoned": {prFixture(8, false, abandonedTip)},
+		}[branch], nil
+	})
 	return proj
 }
 
@@ -212,21 +211,52 @@ func TestPrune_LocalOnlyMissesSquash(t *testing.T) {
 	}
 }
 
-// TestPrune_GhUnavailableIsConservative proves a GitHub failure prunes STRICTLY
-// LESS (never more): the squash-merged branch survives when gh is unavailable.
-func TestPrune_GhUnavailableIsConservative(t *testing.T) {
+// TestPrune_FailedLookupIsNamedAndFails proves that a GitHub that does not answer is
+// neither a merge nor a clean sweep: the squash-merged branch survives, the report
+// names the repository once with the reason, the step fails, and what ancestry proves
+// is still pruned.
+func TestPrune_FailedLookupIsNamedAndFails(t *testing.T) {
 	proj := newPruneProject(t)
-	old := ghPRSource
-	ghPRSource = func(string) (map[string][]prInfo, error) {
-		return nil, os.ErrNotExist // simulates no gh / no auth / offline
-	}
-	t.Cleanup(func() { ghPRSource = old })
+	asked := 0
+	stubPRSource(t, func(string, string) ([]prInfo, error) {
+		asked++
+		return nil, errors.New("API rate limit already exceeded")
+	})
 	st, msg := runMaintenanceVerbIn(proj, "prune", map[string]any{"mode": "prune"})
-	if st != spec.StatusPass {
-		t.Fatalf("status: %s: %s", st, msg)
+	if st != spec.StatusFail {
+		t.Fatalf("a sweep GitHub did not answer must fail: %s: %s", st, msg)
+	}
+	if n := strings.Count(msg, "API rate limit already exceeded"); n != 1 || !strings.Contains(msg, "did not answer in 1 repository") {
+		t.Fatalf("the report must name the one repository and the reason once, got %d:\n%s", n, msg)
+	}
+	if asked != 1 {
+		t.Fatalf("a repository that did not answer was asked %d times", asked)
 	}
 	if _, ok := pruneGitMay(proj, "rev-parse", "-q", "--verify", "refs/heads/feat/squashed"); !ok {
-		t.Fatalf("gh-unavailable must not prune the squash-merged branch:\n%s", msg)
+		t.Fatalf("an unanswered lookup must not prune the squash-merged branch:\n%s", msg)
+	}
+	if _, ok := pruneGitMay(proj, "rev-parse", "-q", "--verify", "refs/heads/feat/merged"); ok {
+		t.Fatalf("the ancestry-merged branch should still be pruned:\n%s", msg)
+	}
+}
+
+// TestPrune_AsksOnlyWhatItMustDecide proves that a slug's sweep asks GitHub about that
+// session's branches alone, and about none that git ancestry already decides.
+func TestPrune_AsksOnlyWhatItMustDecide(t *testing.T) {
+	proj := newPruneProject(t)
+	var asked []string
+	stubPRSource(t, func(_, branch string) ([]prInfo, error) {
+		asked = append(asked, branch)
+		return nil, nil
+	})
+	for slug, want := range map[string]string{"bb-wip": "feat/wip", "aa-merged": "", "squashed": "feat/squashed"} {
+		asked = nil
+		if st, msg := runMaintenanceVerbIn(proj, "prune", map[string]any{"mode": "report", "slug": slug}); st != spec.StatusPass {
+			t.Fatalf("prune status: %s: %s", st, msg)
+		}
+		if got := strings.Join(asked, " "); got != want {
+			t.Errorf("slug %s asked GitHub about %q, want %q", slug, got, want)
+		}
 	}
 }
 
@@ -445,9 +475,7 @@ func newPruneProjectWithPopulatedSubmodule(t *testing.T) (proj, wt, subsrc strin
 	// Populate the submodule INSIDE the worktree — this is what makes git refuse.
 	pruneGit(t, wt, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "sub")
 
-	old := ghPRSource
-	ghPRSource = func(string) (map[string][]prInfo, error) { return nil, nil }
-	t.Cleanup(func() { ghPRSource = old })
+	stubPRSource(t, func(string, string) ([]prInfo, error) { return nil, nil })
 	return proj, wt, subsrc
 }
 
@@ -650,11 +678,10 @@ func TestPrune_UninitializedSubmoduleIsNeverSwept(t *testing.T) {
 	}
 }
 
-// TestGHListPRsForDir_Live exercises the REAL gh shell-out / URL->slug / JSON-decode
-// / branch-keying path (ghListPRsForDir) against the actual opencharly/plugin-task
-// repo. R7a: LIVE against the real service, or SKIP cleanly when `gh` is
-// unauthenticated — never a fake of the boundary.
-func TestGHListPRsForDir_Live(t *testing.T) {
+// TestGHPRsForBranch_Live exercises the real lookup (origin URL to repository, the gh
+// REST call, the JSON decode) against opencharly/plugin-task. It runs live, or skips
+// visibly when `gh` is not authenticated — never a fake of the boundary.
+func TestGHPRsForBranch_Live(t *testing.T) {
 	if _, err := exec.LookPath("gh"); err != nil {
 		t.Skip("gh not on PATH — skipping the live PR-state boundary test")
 	}
@@ -671,27 +698,34 @@ func TestGHListPRsForDir_Live(t *testing.T) {
 	if err != nil || !strings.Contains(string(url), "github.com/opencharly/plugin-task") {
 		t.Skipf("not the plugin-task checkout (origin=%q)", strings.TrimSpace(string(url)))
 	}
-	byBranch, err := ghListPRsForDir(repoRoot)
+	// PR #3 (feat/generic-maintenance-verbs) is merged in this repo: the real service
+	// must return it for its head branch.
+	got, err := ghPRsForBranch(repoRoot, "feat/generic-maintenance-verbs")
 	if err != nil {
-		t.Fatalf("ghListPRsForDir: %v", err)
+		t.Fatalf("ghPRsForBranch: %v", err)
 	}
-	// PR #3 (feat/generic-maintenance-verbs) is MERGED in this repo — the real
-	// service must return it, keyed by its head branch.
-	got := byBranch["feat/generic-maintenance-verbs"]
-	if len(got) == 0 {
-		t.Fatalf("expected the real gh layer to return feat/generic-maintenance-verbs; keys=%v", keysOf(byBranch))
-	}
-	if got[0].State != "MERGED" || got[0].HeadRefOID == "" {
-		t.Fatalf("unexpected PR record: %+v", got[0])
+	if len(got) == 0 || got[0].Number != 3 || got[0].MergedAt == nil || got[0].Head.SHA == "" {
+		t.Fatalf("unexpected pull requests: %+v", got)
 	}
 }
 
-func keysOf(m map[string][]prInfo) []string {
-	var ks []string
-	for k := range m {
-		ks = append(ks, k)
+// prFixture is one closed pull request, merged or not.
+func prFixture(number int, merged bool, headSHA string) prInfo {
+	p := prInfo{Number: number, State: "closed"}
+	p.Head.SHA = headSHA
+	if merged {
+		at := "2026-01-01T00:00:00Z"
+		p.MergedAt = &at
 	}
-	return ks
+	return p
+}
+
+// stubPRSource replaces the GitHub lookup for one test.
+func stubPRSource(t *testing.T, f func(repoDir, branch string) ([]prInfo, error)) {
+	t.Helper()
+	old := ghPRSource
+	ghPRSource = f
+	t.Cleanup(func() { ghPRSource = old })
 }
 
 // TestNormalizeGitHubSlug covers the remote-URL -> owner/repo translation.

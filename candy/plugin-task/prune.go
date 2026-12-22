@@ -32,27 +32,58 @@ import (
 //     branch carrying commits beyond a merged head (unmerged local work) is NEVER
 //     pruned.
 //   - Worktrees with modified (tracked) files are skipped, not forced.
-//   - The GitHub lookup is fail-safe: unavailable (no gh, no auth, offline) =>
-//     prune strictly less, never more.
+//   - A failed GitHub lookup proves nothing, so nothing is pruned on it. The
+//     report names it and the step fails: a sweep that could not decide is not a
+//     sweep that found nothing.
 //   - The default merge is `base`; a CLOSED (abandoned) PR is pruned only under the
 //     explicit `include_closed` opt-in.
 //
 // Domain-neutral (R3 / the boundary law): the project dir is the process cwd and
 // the merge target is authored input — no org, repo, or distro name is baked in.
 
-// prInfo is one PR as reported by `gh pr list --json`.
+// prInfo is one pull request of a branch, as GitHub's REST API reports it.
 type prInfo struct {
-	Number     int    `json:"number"`
-	State      string `json:"state"`
-	HeadRef    string `json:"headRefName"`
-	HeadRefOID string `json:"headRefOid"`
+	Number   int     `json:"number"`
+	State    string  `json:"state"`     // open | closed
+	MergedAt *string `json:"merged_at"` // set on a merged pull request only
+	Head     struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
 }
 
-// ghPRSource is the injectable GitHub PR-state lookup, keyed by head branch. The
-// default shells out to `gh`; a test replaces it with a fixture (no network, no
-// auth). A non-nil error means "PR state unavailable" and makes prune strictly
-// more conservative — it never causes a deletion.
-var ghPRSource = ghListPRsForDir
+// ghPRSource is the injectable GitHub lookup: the pull requests whose head is
+// `branch`. The default shells out to `gh`; a test replaces it with a fixture (no
+// network, no auth). An error means that GitHub did not answer.
+var ghPRSource = ghPRsForBranch
+
+// prLookup asks GitHub about a branch when git ancestry does not decide it, once
+// per branch. After a failure it asks the same repository nothing more: the
+// report carries one line per repository, not one per branch.
+type prLookup struct {
+	projDir string
+	seen    map[[2]string][]prInfo
+	down    map[string]bool // repositories whose lookup failed
+	failed  []string
+}
+
+func newPRLookup(projDir string) *prLookup {
+	return &prLookup{projDir: projDir, seen: map[[2]string][]prInfo{}, down: map[string]bool{}}
+}
+
+func (l *prLookup) prs(repoDir, branch string) []prInfo {
+	key := [2]string{repoDir, branch}
+	if prs, ok := l.seen[key]; ok || l.down[repoDir] {
+		return prs
+	}
+	prs, err := ghPRSource(repoDir, branch)
+	if err != nil {
+		l.down[repoDir] = true
+		l.failed = append(l.failed, fmt.Sprintf("%s:branch %s: %v", relRepo(l.projDir, repoDir), branch, err))
+		return nil
+	}
+	l.seen[key] = prs
+	return prs
+}
 
 // worktreeEntry is one block of `git worktree list --porcelain`.
 type worktreeEntry struct {
@@ -88,20 +119,7 @@ func runPrune(projDir string, in params.PruneInput) (spec.Status, string) {
 
 	repos := pruneRepos(projDir)
 
-	// The GitHub PR state, memoized per repo. Unavailable => prune less.
-	ghByRepo := map[string]map[string][]prInfo{}
-	ghOK := map[string]bool{}
-	if !in.LocalOnly {
-		for _, r := range repos {
-			prs, err := ghPRSource(r)
-			if err != nil {
-				ghOK[r] = false
-				continue
-			}
-			ghByRepo[r] = prs
-			ghOK[r] = true
-		}
-	}
+	lookup := newPRLookup(projDir)
 
 	cwd, _ := os.Getwd()
 	worktreesRoot := filepath.Join(projDir, ".worktrees")
@@ -151,7 +169,7 @@ func runPrune(projDir string, in params.PruneInput) (spec.Status, string) {
 				skipped = append(skipped, relRepo(projDir, r)+":worktree "+w.Path+" (modified tracked files)")
 				continue
 			}
-			ok, why := branchMerged(r, w.Branch, w.Head, base, ghByRepo[r], ghOK[r], in)
+			ok, why := branchMerged(r, w.Branch, w.Head, base, lookup, in)
 			if !ok {
 				continue
 			}
@@ -215,7 +233,7 @@ func runPrune(projDir string, in params.PruneInput) (spec.Status, string) {
 				continue
 			}
 			tip, _ := gitCapture(r, "rev-parse", "-q", "--verify", "refs/heads/"+b)
-			ok, why := branchMerged(r, b, tip, base, ghByRepo[r], ghOK[r], in)
+			ok, why := branchMerged(r, b, tip, base, lookup, in)
 			if !ok {
 				continue
 			}
@@ -231,7 +249,10 @@ func runPrune(projDir string, in params.PruneInput) (spec.Status, string) {
 		}
 	}
 
-	out := renderPrune(mode, base, in, plan, acted, skipped)
+	out := renderPrune(mode, base, in, plan, acted, skipped, lookup.failed)
+	if len(lookup.failed) > 0 {
+		return spec.StatusFail, out
+	}
 	return spec.StatusPass, out
 }
 
@@ -239,23 +260,23 @@ func runPrune(projDir string, in params.PruneInput) (spec.Status, string) {
 // reason. It is DELIBERATELY conservative: an unavailable/unproven merge returns
 // false. Ancestry into `base` is the primary, network-free proof; the GitHub
 // lookup adds the squash-merge class (tip contained in a MERGED PR head).
-func branchMerged(repoDir, branch, tip, base string, prs map[string][]prInfo, ghOK bool, in params.PruneInput) (bool, string) {
+func branchMerged(repoDir, branch, tip, base string, lookup *prLookup, in params.PruneInput) (bool, string) {
 	if tip == "" {
 		return false, ""
 	}
 	if gitIsAncestor(repoDir, tip, base) {
 		return true, "tip is an ancestor of " + base
 	}
-	if in.LocalOnly || !ghOK || prs == nil {
+	if in.LocalOnly {
 		return false, ""
 	}
-	listed := prs[branch]
+	listed := lookup.prs(repoDir, branch)
 	// A MERGED PR whose head contains the tip => the work landed (squash or not).
 	for _, p := range listed {
-		if p.State != "MERGED" || p.HeadRefOID == "" {
+		if p.MergedAt == nil || p.Head.SHA == "" {
 			continue
 		}
-		if tip == p.HeadRefOID || gitIsAncestor(repoDir, tip, p.HeadRefOID) {
+		if tip == p.Head.SHA || gitIsAncestor(repoDir, tip, p.Head.SHA) {
 			return true, fmt.Sprintf("PR #%d merged; tip contained in the merged head", p.Number)
 		}
 	}
@@ -264,10 +285,10 @@ func branchMerged(repoDir, branch, tip, base string, prs map[string][]prInfo, gh
 	// commits beyond the abandoned effort).
 	if in.IncludeClosed {
 		for _, p := range listed {
-			if p.State != "CLOSED" || p.HeadRefOID == "" {
+			if p.State != "closed" || p.MergedAt != nil || p.Head.SHA == "" {
 				continue
 			}
-			if tip == p.HeadRefOID || gitIsAncestor(repoDir, tip, p.HeadRefOID) {
+			if tip == p.Head.SHA || gitIsAncestor(repoDir, tip, p.Head.SHA) {
 				return true, fmt.Sprintf("PR #%d closed; tip contained in the closed head", p.Number)
 			}
 		}
@@ -497,7 +518,7 @@ func relRepo(projDir, repoDir string) string {
 }
 
 // renderPrune renders the report/action summary (stable, greppable).
-func renderPrune(mode, base string, in params.PruneInput, plan, acted []prunable, skipped []string) string {
+func renderPrune(mode, base string, in params.PruneInput, plan, acted []prunable, skipped, failed []string) string {
 	var b strings.Builder
 	verb := "would prune"
 	items := plan
@@ -528,6 +549,12 @@ func renderPrune(mode, base string, in params.PruneInput, plan, acted []prunable
 	for _, p := range items {
 		fmt.Fprintf(&b, "  %-6s %-28s %s — %s\n", p.Kind, p.Repo, p.Target, p.Reason)
 	}
+	if len(failed) > 0 {
+		fmt.Fprintf(&b, "  GitHub did not answer in %d repositor%s, so the branches there that git ancestry does not prove merged are undecided:\n", len(failed), plural(len(failed)))
+		for _, f := range failed {
+			fmt.Fprintf(&b, "    - %s\n", f)
+		}
+	}
 	if len(skipped) > 0 {
 		fmt.Fprintf(&b, "  skipped %d:\n", len(skipped))
 		for _, s := range skipped {
@@ -548,33 +575,28 @@ func ghMode(in params.PruneInput) string {
 	return "on"
 }
 
-// ghListPRsForDir resolves repoDir's origin to owner/repo, lists ALL its PRs
-// (capped), and keys them by head branch. Any failure (no gh, no auth, no network,
-// non-GitHub origin) returns an error, which the caller treats as "unavailable".
-func ghListPRsForDir(repoDir string) (map[string][]prInfo, error) {
-	url, exit := gitCapture(repoDir, "config", "--get", "remote.origin.url")
-	if exit != 0 || url == "" {
-		return nil, fmt.Errorf("no origin remote in %s", repoDir)
-	}
+// ghPRsForBranch lists the pull requests, in any state, whose head is `branch` in
+// the GitHub repository repoDir's origin names. It asks the REST API, whose quota is
+// separate from the GraphQL one that `gh pr list` spends. A repository whose origin
+// is not on GitHub has no pull requests, which is an answer and not an error.
+func ghPRsForBranch(repoDir, branch string) ([]prInfo, error) {
+	url, _ := gitCapture(repoDir, "config", "--get", "remote.origin.url")
 	slug := normalizeGitHubSlug(url)
 	if slug == "" {
-		return nil, fmt.Errorf("origin is not a GitHub repo: %q", url)
+		return nil, nil
 	}
-	out, _, exit := hostCapture(context.Background(), repoDir,
-		"gh pr list --repo "+shellQuote(slug)+
-			" --state all --limit 500 --json number,state,headRefName,headRefOid")
+	owner, _, _ := strings.Cut(slug, "/")
+	out, stderr, exit := hostCapture(context.Background(), repoDir,
+		"gh api -X GET "+shellQuote("repos/"+slug+"/pulls")+
+			" -f state=all -f per_page=100 -f "+shellQuote("head="+owner+":"+branch))
 	if exit != 0 {
-		return nil, fmt.Errorf("gh pr list %s (exit %d)", slug, exit)
+		return nil, fmt.Errorf("gh api repos/%s/pulls (exit %d): %s", slug, exit, strings.Join(strings.Fields(stderr), " "))
 	}
 	var prs []prInfo
 	if err := json.Unmarshal([]byte(out), &prs); err != nil {
 		return nil, fmt.Errorf("decode gh output for %s: %w", slug, err)
 	}
-	byBranch := map[string][]prInfo{}
-	for _, p := range prs {
-		byBranch[p.HeadRef] = append(byBranch[p.HeadRef], p)
-	}
-	return byBranch, nil
+	return prs, nil
 }
 
 // normalizeGitHubSlug turns a GitHub remote URL into "owner/repo", or "" when it
